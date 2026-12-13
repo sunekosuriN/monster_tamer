@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.example.demo.entity.EnemyParty;
@@ -40,6 +41,10 @@ public class BattleService {
     /** 主人公が覚えられる技の上限（通常攻撃・防御は数えない） */
     public static final int MAX_HERO_SKILLS = 5;
 
+    /** 卵イベントの卵と、卵を壊すと現れる黒龍のモンスターID */
+    public static final int EGG_MONSTER_ID = 20;
+    public static final int BLACK_DRAGON_MONSTER_ID = 21;
+
     @Autowired
     private MonsterMasterRepository monsterRepository;
 
@@ -60,6 +65,13 @@ public class BattleService {
 
     @Autowired
     private DungeonService dungeonService;
+
+    @Autowired
+    private HeroService heroService;
+
+    /** ボス層の手前で卵が出現する確率(%)（仕様書: 低確率で卵が出現し、壊すと黒龍が襲い掛かってくる） */
+    @Value("${game.event.egg-chance:10}")
+    private int eggChance;
 
     private final Random random = new Random();
 
@@ -83,7 +95,15 @@ public class BattleService {
         context.setPlayerParty(gameState.getPlayerParty());
         context.setBossBattle(dungeonService.isBossFloor(floor));
 
-        EnemyParty chosenParty = dungeonService.chooseEnemyParty(floor);
+        context.setAreaName(dungeonService.areaName(floor));
+
+        // ボス層の手前では、低確率で卵が出現する
+        if (floor == GameState.MAX_FLOOR - 1 && random.nextInt(100) < eggChance) {
+            addEnemyIfExists(context, EGG_MONSTER_ID);
+            context.setEggEvent(!context.getEnemyParty().getParty().isEmpty());
+        }
+
+        EnemyParty chosenParty = context.isEggEvent() ? null : dungeonService.chooseEnemyParty(floor);
         if (chosenParty != null) {
             addEnemyIfExists(context, chosenParty.getMonsterLeftId());
             addEnemyIfExists(context, chosenParty.getMonsterCenterId());
@@ -94,11 +114,16 @@ public class BattleService {
         }
 
         context.clearLogs();
-        context.addLog(messageService.getMessage("battle.log.floor_arrive", floor));
+        context.addLog(messageService.getMessage("battle.log.floor_arrive", floor, context.getAreaName()));
         String enemyNames = context.getEnemyParty().getParty().stream()
                 .map(BattleMonster::getName)
                 .collect(Collectors.joining("、"));
         context.addLog(messageService.getMessage("battle.log.encounter", enemyNames));
+        if (context.isBossBattle()) {
+            context.addLog(messageService.getMessage("battle.log.boss_hint"));
+        } else if (context.isEggEvent()) {
+            context.addLog(messageService.getMessage("battle.log.egg_hint"));
+        }
 
         gameState.setCurrentBattleContext(context);
         return context;
@@ -142,9 +167,10 @@ public class BattleService {
             actions.add(new ActionUnit(enemy, aiResult.getTarget(), aiResult.getSkillId()));
         }
 
-        // 3. 素早さ順に並べる（同じ素早さの場合はランダム）
+        // 3. 素早さ順に並べる（同じ素早さの場合はランダム）。防御は素早さに関係なく最初に行う
         Collections.shuffle(actions, random);
-        actions.sort(Comparator.comparingInt((ActionUnit a) -> a.getAttacker().getCurrentSpeed()).reversed());
+        actions.sort(Comparator.comparingInt((ActionUnit a) -> a.getSkillId() == MonsterMaster.SKILL_ID_DEFENSE ? 0 : 1)
+                .thenComparing(Comparator.comparingInt((ActionUnit a) -> a.getAttacker().getCurrentSpeed()).reversed()));
 
         // 4. 順番に行動
         for (ActionUnit action : actions) {
@@ -200,6 +226,9 @@ public class BattleService {
             context.addLog(messageService.getMessage("battle.result.defeat_msg"));
             return true;
         }
+        if (context.getEnemyParty().isAllDead() && hatchBlackDragon(context)) {
+            return false;
+        }
         if (context.getEnemyParty().isAllDead()) {
             context.setBattleOver(true);
             context.setVictory(true);
@@ -219,6 +248,25 @@ public class BattleService {
             return true;
         }
         return false;
+    }
+
+    /**
+     * 卵イベント: 卵を仲間にせず壊してしまったら、黒龍が襲い掛かってくる（戦闘はそのまま続く）
+     * @return 黒龍が現れたら true
+     */
+    private boolean hatchBlackDragon(BattleContext context) {
+        if (!context.isEggEvent()) return false;
+        boolean eggBroken = context.getEnemyParty().getParty().stream()
+                .anyMatch(m -> m.getId() == EGG_MONSTER_ID && !m.isTameable());
+        if (!eggBroken) return false;
+
+        context.setEggEvent(false);
+        context.getEnemyParty().getParty().clear();
+        addEnemyIfExists(context, BLACK_DRAGON_MONSTER_ID);
+        if (context.getEnemyParty().getParty().isEmpty()) return false;
+        context.addLog(messageService.getMessage("battle.log.black_dragon",
+                context.getEnemyParty().getParty().get(0).getName()));
+        return true;
     }
 
     /** 倒した敵が持っていた技のうち、主人公がまだ覚えていないもの */
@@ -357,12 +405,18 @@ public class BattleService {
             return "/game_clear";
         }
 
+        // 層をクリアしたので強化ポイントを獲得し、層クリア画面（ステータス強化）へ
         gameState.advanceFloor();
+        gameState.setUpgradePoints(gameState.getUpgradePoints() + heroService.getPointsPerFloor());
+        heroService.growAllies(gameState);
+        gameState.setLastClearedFloor(floor);
         if (dungeonService.hasRestAfter(floor)) {
             gameState.setRestPending(true);
-            return "/rest";
+            gameState.setNextPage("/rest");
+        } else {
+            gameState.setNextPage("/battle");
         }
-        return "/battle";
+        return "/floor_clear";
     }
 
     /**

@@ -21,6 +21,12 @@ public class BattleMonster implements Serializable {
     /** 補助系の技で変化したステータスが元に戻るまでのターン数（仕様書: 3ターン後に元に戻る） */
     public static final int STATUS_CHANGE_TURNS = 3;
 
+    /** 能力低下の下限（元の値に対する%）。重ねがけで0近くまで下がり続けないようにする */
+    public static final int MIN_STATUS_PERCENT = 50;
+
+    /** 能力上昇の上限（元の値に対する%） */
+    public static final int MAX_STATUS_PERCENT = 300;
+
     // 基本情報
     private int id;
     private String name;
@@ -154,13 +160,20 @@ public class BattleMonster implements Serializable {
      */
     public void applyStatus(int attackRate, int speedRate) {
         if (attackRate != 100) {
-            this.currentAttack = Math.max(0, this.currentAttack * attackRate / 100);
+            this.currentAttack = clampStatus(this.currentAttack * attackRate / 100, this.baseAttack);
             this.attackChangeTurns = STATUS_CHANGE_TURNS;
         }
         if (speedRate != 100) {
-            this.currentSpeed = Math.max(0, this.currentSpeed * speedRate / 100);
+            this.currentSpeed = clampStatus(this.currentSpeed * speedRate / 100, this.baseSpeed);
             this.speedChangeTurns = STATUS_CHANGE_TURNS;
         }
+    }
+
+    /** 重ねがけしても、元の値の MIN_STATUS_PERCENT%〜MAX_STATUS_PERCENT% の範囲に収める */
+    private static int clampStatus(int value, int base) {
+        int min = base * MIN_STATUS_PERCENT / 100;
+        int max = Math.max(base * MAX_STATUS_PERCENT / 100, 1);
+        return Math.max(min, Math.min(max, value));
     }
 
     /** アーマー加算（最大値を超えてもよい） */
@@ -195,6 +208,20 @@ public class BattleMonster implements Serializable {
             reverted = true;
         }
         return reverted;
+    }
+
+    /**
+     * 仲間の成長: 最大HPと攻撃力を percent % 上げる（最低でも1上がる）。HPも同じだけ増える。
+     */
+    public void grow(int percent) {
+        int hpUp = Math.max(1, this.maxHp * percent / 100);
+        int atkUp = Math.max(1, this.baseAttack * percent / 100);
+        this.maxHp += hpUp;
+        if (isAlive()) {
+            this.currentHp += hpUp;
+        }
+        this.baseAttack += atkUp;
+        this.currentAttack = this.baseAttack;
     }
 
     // --- リセット系 ---

@@ -31,8 +31,14 @@ public class GameState implements Serializable {
     private int currentFloor = 1;
     // 主人公・仲間モンスターを保持するパーティ
     private BattleParty playerParty = new BattleParty();
-    // 強化用ポイント（未実装）
+    // 主人公の強化用ポイント（層をクリアするたびに増える）
     private int upgradePoints = 0;
+
+    // 直前にクリアした層（層クリア画面の表示用）
+    private int lastClearedFloor = 0;
+
+    // 層クリア画面の次に開く画面（/battle か /rest）
+    private String nextPage = "/battle";
 
     // 戦闘中のみ存在する戦闘状態
     private BattleContext currentBattleContext;
@@ -79,6 +85,8 @@ public class GameState implements Serializable {
     public void reset() {
         this.currentFloor = 1;
         this.upgradePoints = 0;
+        this.lastClearedFloor = 0;
+        this.nextPage = "/battle";
         this.playerParty = new BattleParty();
         this.currentBattleContext = null;
         this.restPending = false;

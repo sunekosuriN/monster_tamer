@@ -295,3 +295,25 @@ body {
     gap: 15px;
     margin-top: 10px;
 }
+
+/* 階層の表示（左上） */
+.floor-banner {
+    position: absolute;
+    top: 10px;
+    left: 14px;
+    z-index: 5;
+    padding: 4px 14px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #f1c40f;
+    border-radius: 6px;
+    font-size: 1.1rem;
+    letter-spacing: 0.1rem;
+    pointer-events: none;
+}
+
+/* 技ウィンドウのダメージ目安 */
+.s-hint {
+    margin-top: 4px;
+    font-size: 0.85rem;
+    color: #e67e22;
+}

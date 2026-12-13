@@ -42,6 +42,12 @@ public class BattleContext implements Serializable {
     // ボス戦かどうか（ボスはHPを表示しない）
     private boolean bossBattle = false;
 
+    // 層の名前（はじまりの草原 など）
+    private String areaName = "";
+
+    // ボス層手前の卵イベント中か（卵を壊すと黒龍が現れる）
+    private boolean eggEvent = false;
+
     public void addLog(String message) {
         if (message != null && !message.isEmpty()) {
             this.logs.add(message);
