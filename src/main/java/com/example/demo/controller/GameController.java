@@ -6,11 +6,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import com.example.demo.entity.SkillMaster;
 import com.example.demo.model.GameState;
 import com.example.demo.repository.SkillMasterRepository;
 import com.example.demo.service.BattleService;
+import com.example.demo.service.DungeonService;
+import com.example.demo.service.HeroService;
 
 @Controller
 public class GameController {
@@ -26,6 +30,12 @@ public class GameController {
 
     @Autowired
     private BattleService battleService;
+
+    @Autowired
+    private HeroService heroService;
+
+    @Autowired
+    private DungeonService dungeonService;
 
     // タイトル画面
     @GetMapping("/")
@@ -47,6 +57,40 @@ public class GameController {
     public String battle() {
         if (!gameState.hasHero()) return "redirect:/";
         return "battle";
+    }
+
+    // 層クリア画面: 強化ポイントで主人公を強化してから次へ進む
+    @GetMapping("/floor_clear")
+    public String floorClear(Model model) {
+        if (!gameState.hasHero()) return "redirect:/";
+        if (gameState.getCurrentBattleContext() != null || gameState.getLastClearedFloor() == 0) {
+            return "redirect:/battle";
+        }
+        String next = gameState.getNextPage();
+        model.addAttribute("clearedFloor", gameState.getLastClearedFloor());
+        model.addAttribute("areaName", dungeonService.areaName(gameState.getLastClearedFloor()));
+        model.addAttribute("points", gameState.getUpgradePoints());
+        model.addAttribute("hero", gameState.getPlayerParty().getParty().get(0));
+        model.addAttribute("allies", gameState.getPlayerParty().getParty().subList(1, gameState.getPlayerParty().getParty().size()));
+        model.addAttribute("allyGrowth", heroService.getAllyGrowthPercent());
+        model.addAttribute("stats", HeroService.Stat.values());
+        model.addAttribute("heroService", heroService);
+        model.addAttribute("nextPage", next);
+        model.addAttribute("nextLabel", "/rest".equals(next) ? "癒しの泉へ進む" : gameState.getCurrentFloor() + "層へ進む");
+        return "floor_clear";
+    }
+
+    // 強化ポイントを1つ使う
+    @PostMapping("/floor_clear/upgrade")
+    public String upgrade(@RequestParam("stat") String stat) {
+        if (gameState.getCurrentBattleContext() == null) {
+            HeroService.Stat target = null;
+            for (HeroService.Stat s : HeroService.Stat.values()) {
+                if (s.name().equals(stat)) target = s;
+            }
+            heroService.upgrade(gameState, target);
+        }
+        return "redirect:/floor_clear";
     }
 
     // 休憩層（癒しの泉）

@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,12 +28,13 @@ import tools.jackson.databind.json.JsonMapper;
  * 仕様書の第一目標「デバッグ用主人公でタイトル〜ゲームクリアまで正常に動作する」を、
  * 画面とAPIを実際に呼んで確かめるテスト。
  */
-@SpringBootTest
+@SpringBootTest(properties = { "game.hero.debug=true", "game.event.egg-chance=0" })
 @AutoConfigureMockMvc
 class GamePlayThroughTest {
 
     private static final int ATTACK = 901;
     private static final int MINE_UCHI = 911;
+    private static final Pattern NEXT_LINK = Pattern.compile("class=\"next-btn\" href=\"(/[a-z_]+)\"");
 
     @Autowired
     private MockMvc mvc;
@@ -67,9 +70,19 @@ class GamePlayThroughTest {
 
         String next = "/battle";
         int floorsVisited = 0;
-        while (next.equals("/battle") || next.equals("/rest")) {
-            if (++floorsVisited > 20) fail("階層が進まない");
+        while (next.equals("/battle") || next.equals("/rest") || next.equals("/floor_clear")) {
+            if (++floorsVisited > 30) fail("階層が進まない");
 
+            if (next.equals("/floor_clear")) {
+                // 層クリア画面: 強化ポイントを1つ使い、次へのリンク先に進む
+                mvc.perform(post("/floor_clear/upgrade").param("stat", "ATTACK").session(session));
+                String clearPage = mvc.perform(get("/floor_clear").session(session)).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString();
+                Matcher m = NEXT_LINK.matcher(clearPage);
+                assertTrue(m.find(), "層クリア画面に次へのリンクが無い");
+                next = m.group(1);
+                continue;
+            }
             if (next.equals("/rest")) {
                 mvc.perform(get("/rest").session(session)).andExpect(status().isOk());
             }

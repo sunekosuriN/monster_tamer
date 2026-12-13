@@ -9,12 +9,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.example.demo.entity.MonsterMaster;
 import com.example.demo.model.BattleMonster;
 import com.example.demo.model.BattleSkill;
 import com.example.demo.model.GameState;
-import com.example.demo.repository.MonsterMasterRepository;
 import com.example.demo.repository.SkillMasterRepository;
+import com.example.demo.service.HeroService;
 
 @RestController
 public class SkillSelectController {
@@ -23,7 +22,7 @@ public class SkillSelectController {
     private GameState gameState;
     
     @Autowired
-    private MonsterMasterRepository monsterRepository;
+    private HeroService heroService;
     
     @Autowired
     private SkillMasterRepository skillRepository;
@@ -35,15 +34,7 @@ public class SkillSelectController {
         // 1. ゲーム状態のリセット
         gameState.reset();
         
-        // 2. デバッグ勇者 (ID:99) を取得
-        MonsterMaster heroMaster = monsterRepository.findById(GameState.HERO_MONSTER_ID).orElse(null);
-        
-        if (heroMaster == null) {
-            System.err.println("Error: Monster ID 99 not found.");
-            return false;
-        }
-
-        // 3. スキルリストの作成
+        // 2. スキルリストの作成
         // 基本技（通常攻撃901, 防御902）は必須で追加
         List<Integer> finalSkillIds = new ArrayList<>();
         finalSkillIds.add(901);
@@ -63,9 +54,12 @@ public class SkillSelectController {
                 .map(BattleSkill::new)
                 .collect(Collectors.toCollection(ArrayList::new));
 
-        // 4. BattleMonster（主人公）を生成してパーティに追加
-        // isPlayerSide = true
-        BattleMonster hero = new BattleMonster(heroMaster, skills, true);
+        // 3. 主人公を生成してパーティに追加
+        BattleMonster hero = heroService.createHero(skills);
+        if (hero == null) {
+            System.err.println("Error: Monster ID " + GameState.HERO_MONSTER_ID + " not found.");
+            return false;
+        }
         gameState.getPlayerParty().addParty(hero);
         
         return true;

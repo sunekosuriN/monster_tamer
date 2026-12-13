@@ -8,6 +8,7 @@
 
 const SKILL_ID_ATTACK = 901;
 const SKILL_ID_DEFENSE = 902;
+const SKILL_ID_MINE_UCHI = 911;
 const MAX_HERO_SKILLS = 5;
 
 // --- 状態 ---
@@ -87,7 +88,49 @@ async function submitTurn() {
 function renderStaticParts() {
     if (!currentContext) return;
     updateBackground();
+    updateFloorBanner();
     renderUnits();
+}
+
+/** 画面左上に「3層 不気味な森」のように表示する */
+function updateFloorBanner() {
+    const banner = document.getElementById("floor-banner");
+    if (!banner) return;
+    const floor = currentContext.currentFloor || 1;
+    const boss = currentContext.bossBattle ? "　BOSS" : "";
+    banner.innerText = `${floor}層　${currentContext.areaName || ""}${boss}`;
+}
+
+/**
+ * ダメージの目安（サーバーの計算式と同じ。防御中の相手には半分になる）
+ * @return ダメージを与えない技は 0
+ */
+function estimateDamage(unit, master) {
+    const atk = unit.currentAttack || 0;
+    const value = master.damageValue || 0;
+    const mult = Math.max(1, master.damageMultiplier || 0);
+    switch (master.effectType) {
+        case "BASIC_ATTACK": return atk * mult;
+        case "ATK":
+        case "ATK_HEAL":
+        case "ATK_ARMOR": return atk + value;
+        case "ATK_MULTI": return (atk + value) * mult;
+        case "ATK_RATIO_SPD": return atk + (unit.currentSpeed || 0) * mult;
+        case "ATK_RATIO_ARMOR": return atk + (unit.currentArmor || 0) * mult;
+        case "SUICIDE_ATTACK": return (Math.max(0, unit.currentHp) + (unit.currentArmor || 0)) * mult;
+        default: return 0;
+    }
+}
+
+/** 技の説明に添える一言（ダメージ目安など） */
+function damageHint(unit, master) {
+    const dmg = estimateDamage(unit, master);
+    if (dmg <= 0) return "";
+    let hint = `ダメージ目安 ${dmg}`;
+    if (master.effectType === "ATK_MULTI") hint += `（${dmg / Math.max(1, master.damageMultiplier)}×${master.damageMultiplier}回）`;
+    if (master.effectType === "ATK_ARMOR") hint += "（アーマーには2倍）";
+    if (master.id === SKILL_ID_MINE_UCHI) hint += "（HPを0で止める）";
+    return hint;
 }
 
 /** 背景切り替え (2層ごとに1枚) */
@@ -309,9 +352,11 @@ function openSkillWindow() {
         btn.className = "skill-btn";
         const usable = master.maxUses === -1 || skill.remainingUses > 0;
         const uses = master.maxUses === -1 ? "∞" : `${skill.remainingUses}/${master.maxUses}`;
+        const hint = damageHint(actor, master);
         btn.innerHTML = `<div class="s-name">${escapeHtml(master.name)}</div>`
             + `<div class="s-uses">回数: ${uses}</div>`
-            + `<div class="s-desc">${escapeHtml(master.description || "")}</div>`;
+            + `<div class="s-desc">${escapeHtml(master.description || "")}</div>`
+            + (hint ? `<div class="s-hint">${escapeHtml(hint)}</div>` : "");
         if (usable) {
             btn.onclick = () => {
                 closeSkillWindow();
@@ -353,7 +398,8 @@ function startTargeting(master) {
             return;
         }
         targeting = { side: "enemy", skillId: master.id, wantDead: false };
-        setMessage("対象の【敵】を選んでください");
+        const hint = damageHint(currentActor(), master);
+        setMessage("対象の【敵】を選んでください" + (hint ? `　${hint}` : ""));
     }
     renderUnits();
     renderOverlay();

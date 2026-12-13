@@ -91,4 +91,18 @@ class BattleMonsterTest {
         assertEquals(10, m.getCurrentAttack());
         assertEquals(10, m.getCurrentSpeed());
     }
+
+    @Test
+    void 能力の変化は重ねがけしても元の半分から3倍の範囲に収まる() {
+        BattleMonster m = new BattleMonster();
+        m.setBaseAttack(100);
+        m.setCurrentAttack(100);
+        m.setBaseSpeed(10);
+        m.setCurrentSpeed(10);
+        for (int i = 0; i < 5; i++) {
+            m.applyStatus(10, 200);
+        }
+        assertEquals(50, m.getCurrentAttack());
+        assertEquals(30, m.getCurrentSpeed());
+    }
 }
