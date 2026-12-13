@@ -1,14 +1,19 @@
 package com.example.demo.model;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+
+import com.example.demo.entity.SkillMaster;
 
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 @Data
 @NoArgsConstructor
-public class BattleContext {
+public class BattleContext implements Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     private BattleParty playerParty = new BattleParty();
     private BattleParty enemyParty = new BattleParty();
@@ -21,21 +26,29 @@ public class BattleContext {
 
     private boolean isBattleOver = false;
     private boolean isVictory = false;
+
+    // 仲間にできる敵がいるか（報酬：仲間）
     private boolean isTamed = false;
 
-    /**
-     * ログを追加する
-     */
+    // 報酬を受け取った（または辞退した）か
+    private boolean rewardClaimed = false;
+
+    // 仲間にしようとしたがパーティが満員だった（入れ替え先を選ぶ必要がある）
+    private boolean partyFull = false;
+
+    // 報酬として主人公が習得できる技（仲間にできる敵がいない場合）
+    private List<SkillMaster> rewardSkills = new ArrayList<>();
+
+    // ボス戦かどうか（ボスはHPを表示しない）
+    private boolean bossBattle = false;
+
     public void addLog(String message) {
         if (message != null && !message.isEmpty()) {
             this.logs.add(message);
         }
     }
 
-    /**
-     * ターン開始時に古いログを消去する
-     * これにより、フロントエンドには「そのターンに起きたこと」だけが送られます
-     */
+    /** ターン開始時に古いログを消去する（フロントには「そのターンに起きたこと」だけを送る） */
     public void clearLogs() {
         this.logs.clear();
     }

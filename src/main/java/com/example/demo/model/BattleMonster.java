@@ -1,5 +1,6 @@
 package com.example.demo.model;
 
+import java.io.Serializable;
 import java.util.List;
 
 import com.example.demo.entity.MonsterMaster;
@@ -7,9 +8,18 @@ import com.example.demo.entity.MonsterMaster;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/**
+ * 戦闘用のモンスター個体。
+ * 仕様書のステータス仕様に合わせて、HP・アーマー・攻撃力・素早さを管理する。
+ */
 @Data
 @NoArgsConstructor
-public class BattleMonster {
+public class BattleMonster implements Serializable {
+
+    private static final long serialVersionUID = 1L;
+
+    /** 補助系の技で変化したステータスが元に戻るまでのターン数（仕様書: 3ターン後に元に戻る） */
+    public static final int STATUS_CHANGE_TURNS = 3;
 
     // 基本情報
     private int id;
@@ -30,10 +40,17 @@ public class BattleMonster {
     private int baseSpeed;
     private int currentSpeed;
 
+    // 攻撃力・素早さの変化が元に戻るまでの残りターン（0なら変化なし）
+    private int attackChangeTurns;
+    private int speedChangeTurns;
+
+    // 防御中フラグ（次の自分の行動まで受けるダメージが半分になる）
+    private boolean guarding;
+
     // スキルと画像
     private List<BattleSkill> skills;
     private String imageUrl;
-    
+
     // 味方フラグ
     private boolean isPlayerSide;
 
@@ -43,115 +60,162 @@ public class BattleMonster {
     public BattleMonster(MonsterMaster master, List<BattleSkill> skills, boolean isPlayerSide) {
         this.id = master.getId();
         this.name = master.getName();
-        
+
         this.maxHp = master.getHp();
         this.currentHp = master.getHp();
         this.maxArmor = master.getArmor();
         this.currentArmor = master.getArmor();
-        
+
         this.baseAttack = master.getAttack();
         this.currentAttack = master.getAttack();
-        
+
         this.baseSpeed = master.getSpeed();
         this.currentSpeed = master.getSpeed();
-        
+
         this.skills = skills;
         this.imageUrl = master.getImageUrl();
         this.isPlayerSide = isPlayerSide;
     }
-    
+
     // --- 状態判定 ---
 
+    /** HPが1以上で生存（仕様書: 0以下で死亡判定） */
     public boolean isAlive() {
         return this.currentHp > 0;
     }
 
+    /** 敵であり、かつHPがぴったり0の場合のみ仲間にできる */
     public boolean isTameable() {
-        // 敵であり、かつHPがぴったり0の場合のみ捕獲可能
         return !this.isPlayerSide && this.currentHp == 0;
     }
 
     // --- 戦闘アクション ---
 
     /**
-     * ダメージ適用
+     * ダメージ適用（仕様書のダメージ計算: アーマー → HP の順に減らす）
+     * @return HPに通ったダメージ
      */
-    public void applyDamage(int damage) {
-        int remainingDamage = damage;
+    public int applyDamage(int damage) {
+        return applyDamage(damage, 1, false);
+    }
 
-        // アーマーで吸収
-        if (this.currentArmor > 0) {
-            if (this.currentArmor >= remainingDamage) {
-                this.currentArmor -= remainingDamage;
-                remainingDamage = 0;
+    /**
+     * ダメージ適用の本体
+     * @param damage        与えるダメージ
+     * @param armorFactor   アーマーへのダメージ効率（鎧砕きは2）
+     * @param keepAtZero    trueなら、倒す場合でもHPをぴったり0で止める（みね打ち）
+     * @return HPに通ったダメージ
+     */
+    public int applyDamage(int damage, int armorFactor, boolean keepAtZero) {
+        int remaining = Math.max(0, damage);
+
+        // 防御中はダメージ半減
+        if (this.guarding) {
+            remaining = remaining / 2;
+        }
+
+        // アーマーで吸収（armorFactor倍の効率で削る）
+        if (this.currentArmor > 0 && remaining > 0) {
+            int factor = Math.max(1, armorFactor);
+            int armorDamage = remaining * factor;
+            if (this.currentArmor >= armorDamage) {
+                this.currentArmor -= armorDamage;
+                remaining = 0;
             } else {
-                remainingDamage -= this.currentArmor;
+                // アーマーを削り切るのに使ったダメージ分を差し引く
+                int usedDamage = (this.currentArmor + factor - 1) / factor;
+                remaining -= usedDamage;
                 this.currentArmor = 0;
             }
         }
 
-        // HP減少（マイナスも許容）
-        this.currentHp -= remainingDamage;
-    }
-
-    /**
-     * ★追加: 回復処理
-     * 上限（maxHp）を超えないように回復する
-     */
-    public void heal(int amount) {
-        // 死んでいる場合は回復しない（蘇生スキルを除く）
-        if (!isAlive()) return;
-
-        this.currentHp += amount;
-        if (this.currentHp > this.maxHp) {
-            this.currentHp = this.maxHp;
+        int before = this.currentHp;
+        this.currentHp -= remaining;
+        if (keepAtZero && before > 0 && this.currentHp < 0) {
+            this.currentHp = 0;
         }
+        return before - this.currentHp;
     }
 
     /**
-     * ステータス変化
+     * 回復処理（最大HPを超えない）。死んでいる場合は回復しない。
+     * @return 実際に回復した量
      */
-    public void applyStatus(int attackRate, int speedRate, int armorAdd) {
+    public int heal(int amount) {
+        if (!isAlive()) return 0;
+        int before = this.currentHp;
+        this.currentHp = Math.min(this.maxHp, this.currentHp + Math.max(0, amount));
+        return this.currentHp - before;
+    }
+
+    /**
+     * 攻撃力・素早さの変化（倍率は%表記。100なら変化なし）
+     * 変化は重ねがけでき、最後にかかってから3ターン後に元の値へ戻る。
+     */
+    public void applyStatus(int attackRate, int speedRate) {
         if (attackRate != 100) {
-            this.currentAttack = (this.baseAttack * attackRate) / 100;
+            this.currentAttack = Math.max(0, this.currentAttack * attackRate / 100);
+            this.attackChangeTurns = STATUS_CHANGE_TURNS;
         }
         if (speedRate != 100) {
-            this.currentSpeed = (this.baseSpeed * speedRate) / 100;
-        }
-        
-        this.currentArmor += armorAdd;
-        if (this.currentArmor > this.maxArmor) {
-            this.currentArmor = this.maxArmor;
-        }
-        if (this.currentArmor < 0) {
-            this.currentArmor = 0;
+            this.currentSpeed = Math.max(0, this.currentSpeed * speedRate / 100);
+            this.speedChangeTurns = STATUS_CHANGE_TURNS;
         }
     }
 
+    /** アーマー加算（最大値を超えてもよい） */
+    public void addArmor(int amount) {
+        this.currentArmor = Math.max(0, this.currentArmor + amount);
+    }
+
+    /** アーマーをX倍にする */
     public void multiplyArmor(int multiplier) {
-        this.currentArmor *= multiplier;
+        this.currentArmor = Math.max(0, this.currentArmor * multiplier);
+    }
+
+    /** 全ての技の使用回数を回復する */
+    public void recoverSkillUses() {
+        if (this.skills != null) {
+            this.skills.forEach(BattleSkill::recover);
+        }
+    }
+
+    /**
+     * ターン終了時の処理。ステータス変化の残りターンを減らし、0になったら元に戻す。
+     * @return 何かのステータスが元に戻ったら true
+     */
+    public boolean tickStatusChanges() {
+        boolean reverted = false;
+        if (this.attackChangeTurns > 0 && --this.attackChangeTurns == 0) {
+            this.currentAttack = this.baseAttack;
+            reverted = true;
+        }
+        if (this.speedChangeTurns > 0 && --this.speedChangeTurns == 0) {
+            this.currentSpeed = this.baseSpeed;
+            reverted = true;
+        }
+        return reverted;
     }
 
     // --- リセット系 ---
 
+    /**
+     * 戦闘終了時のステータスリセット（仕様書: バフ・デバフ解除、アーマーをmaxArmorに、技の使用回数をリセット）。
+     * HPは次の戦闘へ持ち越す。
+     */
     public void cleanupAfterBattle() {
-        if (isAlive()) {
-            this.currentArmor = this.maxArmor;
-            this.currentAttack = this.baseAttack;
-            this.currentSpeed = this.baseSpeed;
-        }
-    }
-
-    public void fullyRecover() {
-        this.currentHp = this.maxHp;
         this.currentArmor = this.maxArmor;
         this.currentAttack = this.baseAttack;
         this.currentSpeed = this.baseSpeed;
-        
-        if (this.skills != null) {
-            for (BattleSkill skill : this.skills) {
-                skill.recover();
-            }
-        }
+        this.attackChangeTurns = 0;
+        this.speedChangeTurns = 0;
+        this.guarding = false;
+        recoverSkillUses();
+    }
+
+    /** 完全回復（仲間にした時・休憩層で使う）。死亡していても蘇生する。 */
+    public void fullyRecover() {
+        this.currentHp = this.maxHp;
+        cleanupAfterBattle();
     }
 }

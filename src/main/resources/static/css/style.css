@@ -257,3 +257,41 @@ body {
 }
 
 .hidden { display: none !important; }
+/* =========================================
+   命令・対象選択・リザルト（ゲームフロー修正で追加）
+   ========================================= */
+
+.unit-box.targetable {
+    cursor: crosshair;
+    filter: drop-shadow(0 0 15px white) brightness(1.2);
+}
+
+.command-badge {
+    font-size: 0.85rem;
+    color: #f1c40f;
+    text-shadow: 1px 1px 2px #000;
+    min-height: 1.1em;
+}
+
+.result-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 15px 0;
+}
+
+.result-list .skill-btn {
+    text-align: left;
+}
+
+.result-content {
+    background: #fff;
+    padding: 25px;
+}
+
+.result-buttons {
+    display: flex;
+    justify-content: center;
+    gap: 15px;
+    margin-top: 10px;
+}

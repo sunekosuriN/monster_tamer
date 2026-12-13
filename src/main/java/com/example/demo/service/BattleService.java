@@ -1,285 +1,405 @@
 package com.example.demo.service;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.example.demo.entity.EnemyParty;
+import com.example.demo.entity.MonsterMaster;
 import com.example.demo.entity.SkillMaster;
 import com.example.demo.model.BattleContext;
 import com.example.demo.model.BattleMonster;
 import com.example.demo.model.BattleSkill;
 import com.example.demo.model.GameState;
-import com.example.demo.repository.EnemyPartyRepository;
+import com.example.demo.model.PlayerCommand;
 import com.example.demo.repository.MonsterMasterRepository;
 import com.example.demo.repository.SkillMasterRepository;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
+/**
+ * 戦闘の進行（敵の生成、ターン処理、勝敗判定、報酬、次の階層への移動）を担当する。
+ *
+ * 1ターンの流れ（仕様書）:
+ *   味方全員の命令 → 敵全員の行動決定 → 素早さ順に並べる → 順番に行動
+ */
 @Service
 public class BattleService {
 
-    @Autowired
-    private MonsterMasterRepository monsterRepository;
-    
-    @Autowired
-    private SkillMasterRepository skillRepository;
+    /** 主人公が覚えられる技の上限（通常攻撃・防御は数えない） */
+    public static final int MAX_HERO_SKILLS = 5;
 
     @Autowired
-    private EnemyPartyRepository enemyPartyRepository;
+    private MonsterMasterRepository monsterRepository;
+
+    @Autowired
+    private SkillMasterRepository skillRepository;
 
     @Autowired
     private MessageService messageService;
 
     @Autowired
     private GameState gameState;
-    
+
     @Autowired
     private EnemyAIService enemyAIService;
-    
+
     @Autowired
     private SkillEngineService skillEngine;
+
+    @Autowired
+    private DungeonService dungeonService;
 
     private final Random random = new Random();
 
     /**
-     * 戦闘開始処理
+     * 戦闘開始処理。
+     * 戦闘中にページを再読み込みした場合は、新しい敵を作らずに今の戦闘を返す。
+     * @return 戦闘状態。主人公がいない場合は null
      */
     public BattleContext startBattle() {
+        if (!gameState.hasHero()) {
+            return null;
+        }
+        BattleContext existing = gameState.getCurrentBattleContext();
+        if (existing != null) {
+            return existing;
+        }
+
         BattleContext context = new BattleContext();
         int floor = gameState.getCurrentFloor();
         context.setCurrentFloor(floor);
         context.setPlayerParty(gameState.getPlayerParty());
+        context.setBossBattle(dungeonService.isBossFloor(floor));
 
-        // 1. 敵パーティの選出
-        List<EnemyParty> candidates = enemyPartyRepository.findByFloor(floor);
-        
-        if (candidates.isEmpty()) {
+        EnemyParty chosenParty = dungeonService.chooseEnemyParty(floor);
+        if (chosenParty != null) {
+            addEnemyIfExists(context, chosenParty.getMonsterLeftId());
+            addEnemyIfExists(context, chosenParty.getMonsterCenterId());
+            addEnemyIfExists(context, chosenParty.getMonsterRightId());
+        }
+        if (context.getEnemyParty().getParty().isEmpty()) {
             createRandomEnemyForDebug(context);
-        } else {
-            EnemyParty chosenParty = candidates.get(random.nextInt(candidates.size()));
-            addMonsterIfExists(context, chosenParty.getMonsterLeftId());
-            addMonsterIfExists(context, chosenParty.getMonsterCenterId());
-            addMonsterIfExists(context, chosenParty.getMonsterRightId());
         }
 
-        // 遭遇ログ（一度全ログをクリアしてから追加）
         context.clearLogs();
+        context.addLog(messageService.getMessage("battle.log.floor_arrive", floor));
         String enemyNames = context.getEnemyParty().getParty().stream()
                 .map(BattleMonster::getName)
-                .collect(Collectors.joining(", "));
+                .collect(Collectors.joining("、"));
         context.addLog(messageService.getMessage("battle.log.encounter", enemyNames));
-        
+
         gameState.setCurrentBattleContext(context);
         return context;
     }
 
     /**
-     * ターン処理のエントリーポイント
+     * 1ターン分の処理。
+     * @param commands 生きている味方それぞれの命令。命令が無い味方は通常攻撃する。
      */
-    public BattleContext processTurn(int playerSkillId, Integer targetIndex) {
+    public BattleContext processTurn(List<PlayerCommand> commands) {
         BattleContext context = gameState.getCurrentBattleContext();
-        
         if (context == null || context.isBattleOver()) {
             return context;
         }
-
-        // 1. このターンの新しいログだけをフロントに送るため、一旦クリア
         context.clearLogs();
 
-        // 2. 全キャラクターの行動を決定し、実行する
-        executeTurn(context, playerSkillId, targetIndex);
-        
-        return context;
-    }
-
-    /**
-     * 1ターンの詳細な実行フロー
-     */
-    private void executeTurn(BattleContext context, int playerSkillId, Integer targetIndex) {
-        // 行動者（現在はプレイヤー側の先頭モンスター1体とする）
-        BattleMonster player = context.getPlayerParty().getParty().get(0);
-        
-        // プレイヤーが選んだ技の情報を取得
-        SkillMaster playerSkill = skillRepository.findById(playerSkillId).orElse(null);
-        
-        // ターゲットの解決（敵を狙う技か、味方を狙う技か）
-        BattleMonster playerTarget = resolveTarget(context, playerSkill, targetIndex, true);
-
-        // 行動リストの構築
-        List<ActionUnit> actions = new ArrayList<>();
-
-        // プレイヤーの行動を登録
-        if (player.isAlive()) {
-            actions.add(new ActionUnit(player, playerTarget, playerSkillId));
+        Map<Integer, PlayerCommand> commandByActor = new LinkedHashMap<>();
+        if (commands != null) {
+            for (PlayerCommand c : commands) {
+                commandByActor.put(c.getActorIndex(), c);
+            }
         }
 
-        // 全ての生存している敵の行動を登録（AIが決定）
+        List<ActionUnit> actions = new ArrayList<>();
+
+        // 1. 味方全員の行動
+        List<BattleMonster> allies = context.getPlayerParty().getParty();
+        for (int i = 0; i < allies.size(); i++) {
+            BattleMonster ally = allies.get(i);
+            if (!ally.isAlive()) continue;
+            PlayerCommand command = commandByActor.get(i);
+            int skillId = command != null ? command.getSkillId() : MonsterMaster.SKILL_ID_ATTACK;
+            Integer targetIndex = command != null ? command.getTargetIndex() : null;
+            BattleMonster target = resolveTarget(context, ally, skillId, targetIndex);
+            actions.add(new ActionUnit(ally, target, skillId));
+        }
+
+        // 2. 敵全員の行動（AIが決定）
         for (BattleMonster enemy : context.getEnemyParty().getLivingMembers()) {
             EnemyAIService.AIResult aiResult = enemyAIService.decideAction(enemy, context);
             actions.add(new ActionUnit(enemy, aiResult.getTarget(), aiResult.getSkillId()));
         }
 
-        // 3. 素早さ順にソート
-        actions.sort((a, b) -> {
-            int speedDiff = b.getAttacker().getCurrentSpeed() - a.getAttacker().getCurrentSpeed();
-            return (speedDiff != 0) ? speedDiff : (random.nextBoolean() ? 1 : -1);
-        });
+        // 3. 素早さ順に並べる（同じ素早さの場合はランダム）
+        Collections.shuffle(actions, random);
+        actions.sort(Comparator.comparingInt((ActionUnit a) -> a.getAttacker().getCurrentSpeed()).reversed());
 
-        // 4. 行動実行ループ
+        // 4. 順番に行動
         for (ActionUnit action : actions) {
-            // 行動者が生存しており、かつ戦闘が終わっていない場合のみ実行
-            if (action.getAttacker().isAlive() && !context.isBattleOver()) {
-                
-                // スキル実行エンジンへ委譲
-                skillEngine.executeSkill(
-                    action.getAttacker(), 
-                    action.getTarget(), 
-                    action.getSkillId(), 
-                    context
-                );
+            BattleMonster attacker = action.getAttacker();
+            if (!attacker.isAlive() || context.isBattleOver()) continue;
 
-                // 行動ごとに勝敗チェック（敵が全滅したらその時点でターン終了）
-                if (updateBattleStatus(context)) break;
+            // 防御の効果は「次の自分の行動まで」
+            attacker.setGuarding(false);
+            skillEngine.executeSkill(attacker, action.getTarget(), action.getSkillId(), context);
+
+            if (updateBattleStatus(context)) break;
+        }
+
+        // 5. ターン終了: ステータス変化の残りターンを進める
+        if (!context.isBattleOver()) {
+            List<BattleMonster> everyone = new ArrayList<>(context.getPlayerParty().getLivingMembers());
+            everyone.addAll(context.getEnemyParty().getLivingMembers());
+            for (BattleMonster m : everyone) {
+                if (m.tickStatusChanges()) {
+                    context.addLog(messageService.getMessage("battle.log.revert", m.getName()));
+                }
             }
         }
 
         context.setTurnCount(context.getTurnCount() + 1);
+        return context;
     }
 
     /**
-     * ターゲット解決ロジック
-     * スキルの対象タイプ(TargetType)に基づいて、適切なモンスターを返す
+     * 命令のターゲット番号を、実際のモンスターに変換する。
+     * 範囲や生死のチェックは SkillEngineService 側で行う。
      */
-    private BattleMonster resolveTarget(BattleContext context, SkillMaster skill, Integer index, boolean isPlayerActor) {
-        if (skill == null) return null;
-        
-        String type = skill.getTargetType(); // ENEMY, ALLY, SELF, ENEMY_ALL...
-        
-        // 味方（自分側）を対象とする技の場合
-        if ("ALLY".equals(type) || "SELF".equals(type) || "ALLY_ALL".equals(type) || "ALLY_DEAD".equals(type)) {
-            List<BattleMonster> mySide = isPlayerActor ? context.getPlayerParty().getParty() : context.getEnemyParty().getParty();
-            if (index != null && index >= 0 && index < mySide.size()) {
-                return mySide.get(index);
-            }
-            return isPlayerActor ? context.getPlayerParty().getParty().get(0) : context.getEnemyParty().getParty().get(0);
-        }
-
-        // 敵側を対象とする技の場合
-        List<BattleMonster> opponentSide = isPlayerActor ? context.getEnemyParty().getParty() : context.getPlayerParty().getParty();
-        if (index != null && index >= 0 && index < opponentSide.size()) {
-            BattleMonster target = opponentSide.get(index);
-            // 死んでいる敵を狙おうとした場合は、生存している別の敵に自動振り替え
-            if (target.isAlive()) return target;
-        }
-        
-        // 生存している敵の先頭をデフォルトにする
-        List<BattleMonster> livingOpponents = isPlayerActor ? context.getEnemyParty().getLivingMembers() : context.getPlayerParty().getLivingMembers();
-        return livingOpponents.isEmpty() ? null : livingOpponents.get(0);
+    private BattleMonster resolveTarget(BattleContext context, BattleMonster actor, int skillId, Integer index) {
+        if (index == null) return null;
+        String type = actor.getSkills().stream()
+                .filter(s -> s.getSkillMaster().getId() == skillId)
+                .map(s -> s.getSkillMaster().getTargetType())
+                .findFirst()
+                .orElse("ENEMY");
+        boolean targetsAlly = type != null && type.startsWith("ALLY");
+        List<BattleMonster> side = targetsAlly ? context.getPlayerParty().getParty() : context.getEnemyParty().getParty();
+        return (index >= 0 && index < side.size()) ? side.get(index) : null;
     }
 
     /**
-     * 戦闘の勝敗判定
+     * 勝敗判定
+     * @return 戦闘が終わったら true
      */
     private boolean updateBattleStatus(BattleContext context) {
-        if (context.getEnemyParty().isAllDead()) {
-            context.setBattleOver(true);
-            context.setVictory(true);
-            
-            // 仲間にできるかチェック
-            BattleMonster tameable = context.getEnemyParty().getParty().stream()
-                    .filter(BattleMonster::isTameable)
-                    .findFirst()
-                    .orElse(null);
-
-            if (tameable != null) {
-                context.setTamed(true);
-                context.addLog(messageService.getMessage("battle.log.tamed", tameable.getName()));
-            } else {
-                context.addLog(messageService.getMessage("battle.result.victory_msg"));
-            }
-            return true;
-            
-        } else if (context.getPlayerParty().isAllDead()) {
+        if (context.getPlayerParty().isAllDead()) {
             context.setBattleOver(true);
             context.setVictory(false);
             context.addLog(messageService.getMessage("battle.result.defeat_msg"));
             return true;
         }
+        if (context.getEnemyParty().isAllDead()) {
+            context.setBattleOver(true);
+            context.setVictory(true);
+            context.addLog(messageService.getMessage("battle.result.victory_msg"));
+
+            List<BattleMonster> tameables = context.getEnemyParty().getParty().stream()
+                    .filter(BattleMonster::isTameable)
+                    .toList();
+            if (!tameables.isEmpty()) {
+                // 報酬: 仲間にする
+                context.setTamed(true);
+                tameables.forEach(m -> context.addLog(messageService.getMessage("battle.log.tamed", m.getName())));
+            } else {
+                // 報酬: 倒した敵の技を1つ習得する
+                context.setRewardSkills(collectRewardSkills(context));
+            }
+            return true;
+        }
         return false;
     }
 
+    /** 倒した敵が持っていた技のうち、主人公がまだ覚えていないもの */
+    private List<SkillMaster> collectRewardSkills(BattleContext context) {
+        BattleMonster hero = context.getPlayerParty().getParty().get(0);
+        Set<Integer> known = hero.getSkills().stream()
+                .map(s -> s.getSkillMaster().getId())
+                .collect(Collectors.toSet());
+        Map<Integer, SkillMaster> result = new LinkedHashMap<>();
+        for (BattleMonster enemy : context.getEnemyParty().getParty()) {
+            for (BattleSkill s : enemy.getSkills()) {
+                SkillMaster m = s.getSkillMaster();
+                if (!isBasicSkill(m.getId()) && !known.contains(m.getId())) {
+                    result.putIfAbsent(m.getId(), m);
+                }
+            }
+        }
+        return new ArrayList<>(result.values());
+    }
+
     /**
-     * 敵を仲間にする処理
+     * 敵を仲間にする
+     * @param enemyIndex 仲間にする敵の位置
+     * @param swapIndex  パーティが満員の時に外す味方の位置（主人公=0は外せない）
      */
-    public BattleContext recruitEnemy(Integer swapIndex) {
+    public BattleContext recruitEnemy(Integer enemyIndex, Integer swapIndex) {
         BattleContext context = gameState.getCurrentBattleContext();
-        if (context == null || !context.isBattleOver() || !context.isTamed()) return context;
-
-        BattleMonster candidate = context.getEnemyParty().getParty().stream()
-                .filter(BattleMonster::isTameable)
-                .findFirst()
-                .orElse(null);
-
-        if (candidate == null) return context;
-
-        candidate.fullyRecover();
+        if (context == null || !context.isBattleOver() || !context.isVictory()
+                || !context.isTamed() || context.isRewardClaimed()) {
+            return context;
+        }
         context.clearLogs();
 
-        if (swapIndex != null && swapIndex >= 0) {
+        List<BattleMonster> enemies = context.getEnemyParty().getParty();
+        BattleMonster candidate = null;
+        if (enemyIndex != null && enemyIndex >= 0 && enemyIndex < enemies.size()
+                && enemies.get(enemyIndex).isTameable()) {
+            candidate = enemies.get(enemyIndex);
+        }
+        if (candidate == null) {
+            candidate = enemies.stream().filter(BattleMonster::isTameable).findFirst().orElse(null);
+        }
+        if (candidate == null) return context;
+
+        boolean joined;
+        if (gameState.getPlayerParty().getParty().size() < GameState.MAX_PARTY_SIZE) {
+            joined = gameState.addMonsterIfPossible(candidate);
+            if (joined) {
+                context.addLog(messageService.getMessage("battle.log.join", candidate.getName()));
+            }
+        } else if (swapIndex != null) {
             BattleMonster removed = gameState.replaceMonster(swapIndex, candidate);
-            if (removed != null) {
+            joined = removed != null;
+            if (joined) {
                 context.addLog(messageService.getMessage("battle.log.swap", removed.getName(), candidate.getName()));
-                context.setTamed(false);
             } else {
                 context.addLog(messageService.getMessage("error.cannot.remove.hero"));
             }
         } else {
-            if (gameState.addMonsterIfPossible(candidate)) {
-                context.addLog(messageService.getMessage("battle.log.join", candidate.getName()));
-                context.setTamed(false);
-            } else {
-                context.addLog(messageService.getMessage("battle.log.full"));
-            }
+            joined = false;
+            context.setPartyFull(true);
+            context.addLog(messageService.getMessage("battle.log.full"));
+        }
+
+        if (joined) {
+            candidate.fullyRecover();
+            enemies.remove(candidate);
+            context.setPartyFull(false);
+            context.setRewardClaimed(true);
         }
         return context;
     }
 
     /**
-     * 戦闘終了（次の階層へ）
+     * 報酬の技を主人公が習得する
+     * @param skillId        習得する技
+     * @param discardSkillId 技が上限の時に忘れる技
      */
-    public boolean finishBattle() {
+    public BattleContext learnSkill(int skillId, Integer discardSkillId) {
         BattleContext context = gameState.getCurrentBattleContext();
-        if (context == null) return false;
-
-        if (context.isVictory()) {
-            gameState.advanceFloor();
-            gameState.getPlayerParty().getParty().forEach(BattleMonster::cleanupAfterBattle);
-            gameState.setCurrentBattleContext(null);
-            return true;
+        if (context == null || !context.isBattleOver() || !context.isVictory()
+                || context.isTamed() || context.isRewardClaimed()) {
+            return context;
         }
+        context.clearLogs();
+
+        SkillMaster reward = context.getRewardSkills().stream()
+                .filter(s -> s.getId() == skillId)
+                .findFirst()
+                .orElse(null);
+        if (reward == null) return context;
+
+        BattleMonster hero = context.getPlayerParty().getParty().get(0);
+        long learned = hero.getSkills().stream().filter(s -> !isBasicSkill(s.getSkillMaster().getId())).count();
+
+        if (learned >= MAX_HERO_SKILLS) {
+            BattleSkill discard = discardSkillId == null ? null : hero.getSkills().stream()
+                    .filter(s -> s.getSkillMaster().getId() == discardSkillId && !isBasicSkill(discardSkillId))
+                    .findFirst()
+                    .orElse(null);
+            if (discard == null) {
+                context.addLog(messageService.getMessage("battle.log.skill_full"));
+                return context;
+            }
+            hero.getSkills().remove(discard);
+            context.addLog(messageService.getMessage("battle.log.forget", hero.getName(), discard.getSkillMaster().getName()));
+        }
+
+        hero.getSkills().add(new BattleSkill(reward));
+        context.addLog(messageService.getMessage("battle.log.learn", hero.getName(), reward.getName()));
+        context.setRewardClaimed(true);
+        return context;
+    }
+
+    /**
+     * 戦闘を終えて次の画面へ進む
+     * @return 次に開く画面のURL
+     */
+    public String finishBattle() {
+        BattleContext context = gameState.getCurrentBattleContext();
+        if (!gameState.hasHero()) return "/";
+        if (context == null || !context.isBattleOver()) return "/battle";
+
         gameState.setCurrentBattleContext(null);
-        return false;
+
+        if (!context.isVictory()) {
+            return "/game_over";
+        }
+
+        // 仕様書: 戦闘後にバフ・デバフ解除、アーマーをmaxArmorに戻し、技の使用回数をリセット（HPは持ち越し）
+        gameState.getPlayerParty().getParty().forEach(BattleMonster::cleanupAfterBattle);
+
+        int floor = gameState.getCurrentFloor();
+        if (dungeonService.isBossFloor(floor)) {
+            gameState.setCleared(true);
+            return "/game_clear";
+        }
+
+        gameState.advanceFloor();
+        if (dungeonService.hasRestAfter(floor)) {
+            gameState.setRestPending(true);
+            return "/rest";
+        }
+        return "/battle";
+    }
+
+    /**
+     * 休憩層（癒しの泉）: パーティのHPを全回復し、倒れた仲間も蘇生する。1回の休憩につき1度だけ。
+     */
+    public boolean restAtSpring() {
+        if (!gameState.isRestPending()) return false;
+        gameState.getPlayerParty().getParty().forEach(BattleMonster::fullyRecover);
+        gameState.setRestPending(false);
+        return true;
     }
 
     // --- 内部ヘルパー ---
 
-    private void addMonsterIfExists(BattleContext context, Integer monsterId) {
+    private static boolean isBasicSkill(int skillId) {
+        return skillId == MonsterMaster.SKILL_ID_ATTACK || skillId == MonsterMaster.SKILL_ID_DEFENSE;
+    }
+
+    private void addEnemyIfExists(BattleContext context, Integer monsterId) {
         if (monsterId == null || monsterId <= 0) return;
         monsterRepository.findById(monsterId).ifPresent(master -> {
-            List<BattleSkill> skills = skillRepository.findAllById(master.getSkillIdList())
-                    .stream().map(BattleSkill::new).collect(Collectors.toList());
+            // 技1〜3 + 通常攻撃・防御 + 行動パターンで使う技
+            Set<Integer> skillIds = new LinkedHashSet<>(master.getSkillIdList());
+            skillIds.addAll(enemyAIService.getPatternSkillIds(master.getId()));
+            List<BattleSkill> skills = skillRepository.findAllById(skillIds)
+                    .stream().map(BattleSkill::new).collect(Collectors.toCollection(ArrayList::new));
             context.getEnemyParty().addParty(new BattleMonster(master, skills, false));
         });
     }
 
     private void createRandomEnemyForDebug(BattleContext context) {
-        monsterRepository.findAll().stream().findAny().ifPresent(m -> addMonsterIfExists(context, m.getId()));
+        List<MonsterMaster> all = monsterRepository.findAll().stream()
+                .filter(m -> m.getId() != GameState.HERO_MONSTER_ID)
+                .toList();
+        if (!all.isEmpty()) {
+            addEnemyIfExists(context, all.get(random.nextInt(all.size())).getId());
+        }
     }
 
     @Getter
