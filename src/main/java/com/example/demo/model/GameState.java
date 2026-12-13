@@ -10,41 +10,47 @@ import lombok.Data;
 /**
  * プレイヤーの冒険全体の状態を管理するクラス。
  * @SessionScope により、ブラウザ（ユーザー）ごとに1つのインスタンスが自動生成・保持されます。
- * メッセージ生成ロジックを持たず、純粋なデータの保持と操作のみを担当します。
  */
 @Component
 @SessionScope
 @Data
 public class GameState implements Serializable {
-    
-    // セッション保存用のバージョンID
+
     private static final long serialVersionUID = 1L;
+
+    /** 最終階層（ボス戦） */
+    public static final int MAX_FLOOR = 9;
+
+    /** 主人公（デバッグ勇者）のモンスターID */
+    public static final int HERO_MONSTER_ID = 99;
+
+    /** 主人公を含めたパーティの最大人数 */
+    public static final int MAX_PARTY_SIZE = 4;
+
     // 現在の階層
     private int currentFloor = 1;
     // 主人公・仲間モンスターを保持するパーティ
     private BattleParty playerParty = new BattleParty();
-    // 強化用ポイント
+    // 強化用ポイント（未実装）
     private int upgradePoints = 0;
 
-    
+    // 戦闘中のみ存在する戦闘状態
     private BattleContext currentBattleContext;
-    
-    
-    /**
-     * コンストラクタ
-     * 必要に応じて初期化処理を書きます
-     */
-    public GameState() {
-        // 初期状態のセットアップなどが必要ならここに記述
+
+    // 休憩層での回復がまだ済んでいないか
+    private boolean restPending = false;
+
+    // ゲームクリア済みか
+    private boolean cleared = false;
+
+    /** 主人公（パーティの先頭）がいるか */
+    public boolean hasHero() {
+        return !this.playerParty.getParty().isEmpty();
     }
 
-    /**
-     * パーティに空きがある場合のみ、新しい仲間を追加する
-     * @param newMonster 新しく仲間にするモンスター
-     * @return 追加に成功したら true、満員なら false
-     */
+    /** パーティに空きがある場合のみ、新しい仲間を追加する */
     public boolean addMonsterIfPossible(BattleMonster newMonster) {
-        if (this.playerParty.getParty().size() < 4) { // 主人公含め最大4体
+        if (this.playerParty.getParty().size() < MAX_PARTY_SIZE) {
             newMonster.setPlayerSide(true);
             this.playerParty.addParty(newMonster);
             return true;
@@ -54,42 +60,28 @@ public class GameState implements Serializable {
 
     /**
      * 指定したインデックスのモンスターと新しいモンスターを入れ替える
-     * @param indexToRemove 削除するモンスターのインデックス (0は主人公なので不可)
-     * @param newMonster 新しく仲間にするモンスター
-     * @return 入れ替わりで削除されたモンスター。失敗時（主人公を指定など）は null
+     * @return 入れ替わりで外れたモンスター。主人公(0番)や範囲外を指定した場合は null
      */
     public BattleMonster replaceMonster(int indexToRemove, BattleMonster newMonster) {
-        // バリデーション：主人公（0番目）や範囲外の指定は無効
         if (indexToRemove <= 0 || indexToRemove >= this.playerParty.getParty().size()) {
             return null;
         }
-
         newMonster.setPlayerSide(true);
-
-        // 指定されたモンスターをリストから削除し、戻り値として取得
-        BattleMonster removedMonster = this.playerParty.getParty().remove(indexToRemove);
-        
-        // 同じ位置に新しいモンスターを挿入
-        this.playerParty.getParty().add(indexToRemove, newMonster);
-
-        // 呼び出し元（Service）がログを作れるように、消えたモンスターを返す
-        return removedMonster;
+        return this.playerParty.getParty().set(indexToRemove, newMonster);
     }
 
-    /**
-     * 次の階層へ進む
-     */
+    /** 次の階層へ進む */
     public void advanceFloor() {
         this.currentFloor++;
     }
 
-    /**
-     * ゲームオーバー時などのリセット処理
-     */
+    /** ゲームオーバー時やタイトルに戻った時のリセット処理 */
     public void reset() {
         this.currentFloor = 1;
         this.upgradePoints = 0;
         this.playerParty = new BattleParty();
-        // 必要なら初期メンバー（主人公）の再設定などを行う
+        this.currentBattleContext = null;
+        this.restPending = false;
+        this.cleared = false;
     }
 }

@@ -1,5 +1,7 @@
 package com.example.demo.entity;
 
+import java.io.Serializable;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -10,7 +12,10 @@ import lombok.Data;
 @Entity
 @Table(name="skills_master")
 @Data
-public class SkillMaster {
+public class SkillMaster implements Serializable {
+
+	private static final long serialVersionUID = 1L;
+
 	//id |name   |effect_type    |damage_value|damage_multiplier
 	//|change_atk|change_speed|change_armor|target_type|max_uses
 	//|description  

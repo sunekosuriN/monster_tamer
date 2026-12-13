@@ -1,10 +1,27 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org">
 <head>
-<meta charset="UTF-8">
-<title>ゲームクリア画面</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ゲームクリア - 魔物使いのダンジョン攻略</title>
+    <style>
+        body { margin: 0; height: 100vh; display: flex; justify-content: center; align-items: center;
+               background: radial-gradient(#f9d976, #b8860b); color: #2c3e50; font-family: sans-serif; cursor: pointer; }
+        .box { text-align: center; background: rgba(255,255,255,0.7); padding: 40px; border-radius: 20px; }
+        h1 { font-size: 3rem; letter-spacing: 0.4rem; }
+        ul { list-style: none; padding: 0; }
+        .hint { color: #555; }
+    </style>
 </head>
-<body>
-<h1>ゲームクリア!!</h1>
+<body onclick="location.href='/'">
+<div class="box">
+    <h1>ゲームクリア!!</h1>
+    <p>祭壇のボスを倒し、ダンジョンを攻略した！</p>
+    <p>最後まで共に戦った仲間</p>
+    <ul>
+        <li th:each="m : ${party}" th:text="${m.name}">モンスター</li>
+    </ul>
+    <p class="hint">クリックするとタイトルに戻ります</p>
+</div>
 </body>
 </html>

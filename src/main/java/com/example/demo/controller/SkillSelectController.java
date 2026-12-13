@@ -35,9 +35,8 @@ public class SkillSelectController {
         // 1. ゲーム状態のリセット
         gameState.reset();
         
-        // 2. ★修正: デバッグ勇者 (ID:99) を取得
-        // DBに ID:99 のデータが存在することを確認してください
-        MonsterMaster heroMaster = monsterRepository.findById(99).orElse(null);
+        // 2. デバッグ勇者 (ID:99) を取得
+        MonsterMaster heroMaster = monsterRepository.findById(GameState.HERO_MONSTER_ID).orElse(null);
         
         if (heroMaster == null) {
             System.err.println("Error: Monster ID 99 not found.");
@@ -50,15 +49,19 @@ public class SkillSelectController {
         finalSkillIds.add(901);
         finalSkillIds.add(902);
         
-        // フロントから送られてきた選択スキル（911〜915の中から選ばれたもの）を追加
+        // フロントから送られてきた選択スキル（911〜915の中から最大3つ）を追加
         if (selectedSkillIds != null) {
-            finalSkillIds.addAll(selectedSkillIds);
+            selectedSkillIds.stream()
+                    .filter(GameController.INITIAL_SKILL_IDS::contains)
+                    .distinct()
+                    .limit(3)
+                    .forEach(finalSkillIds::add);
         }
 
         List<BattleSkill> skills = skillRepository.findAllById(finalSkillIds)
                 .stream()
                 .map(BattleSkill::new)
-                .collect(Collectors.toList());
+                .collect(Collectors.toCollection(ArrayList::new));
 
         // 4. BattleMonster（主人公）を生成してパーティに追加
         // isPlayerSide = true

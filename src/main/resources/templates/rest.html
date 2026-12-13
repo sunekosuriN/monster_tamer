@@ -1,10 +1,29 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org">
 <head>
-<meta charset="UTF-8">
-<title>休憩画面</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>癒しの泉 - 魔物使いのダンジョン攻略</title>
+    <style>
+        body { margin: 0; height: 100vh; display: flex; justify-content: center; align-items: center;
+               background: linear-gradient(#1e3c72, #2a5298); color: #fff; font-family: sans-serif; }
+        .box { background: rgba(0,0,0,0.4); padding: 40px; border-radius: 20px; text-align: center; min-width: 420px; }
+        h1 { letter-spacing: 0.3rem; text-shadow: 0 0 10px #7fdbff; }
+        ul { list-style: none; padding: 0; margin: 20px 0; }
+        li { padding: 6px 0; font-size: 1.1rem; }
+        .next-btn { display: inline-block; background: #27ae60; color: #fff; text-decoration: none;
+                    padding: 14px 40px; border-radius: 40px; font-size: 1.3rem; }
+    </style>
 </head>
 <body>
-<h1>癒しの泉</h1>
+<div class="box">
+    <h1>癒しの泉</h1>
+    <p th:if="${healed}">泉の水を飲んだ。パーティのHPが全回復し、倒れていた仲間も目を覚ました！</p>
+    <p th:unless="${healed}">泉は静かに輝いている。</p>
+    <ul>
+        <li th:each="m : ${party}" th:text="${m.name} + '　HP ' + ${m.currentHp} + ' / ' + ${m.maxHp}">モンスター</li>
+    </ul>
+    <a class="next-btn" href="/battle" th:text="${nextFloor} + '層へ進む'">次の層へ進む</a>
+</div>
 </body>
 </html>
